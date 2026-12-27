@@ -1,0 +1,84 @@
+﻿rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    match /items/{itemId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.available == true
+        && request.resource.data.keys().hasAll([
+          'name',
+          'description',
+          'available',
+          'ownerEmail',
+          'ownerUid',
+          'depositAmount',
+          'imageUrl'
+        ]);
+
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'available',
+            'borrowedBy',
+            'borrowedByUid',
+            'borrowedAt'
+          ]);
+
+      allow delete: if false;
+    }
+
+    match /borrowRequests/{requestId} {
+      allow read: if signedIn()
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || resource.data.borrowerUid == request.auth.uid
+        );
+
+      allow create: if signedIn()
+        && request.resource.data.borrowerUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.depositStatus == 'not_paid'
+        && request.resource.data.itemId is string
+        && exists(
+          /databases/$(database)/documents/items/$(request.resource.data.itemId)
+        )
+        && get(
+          /databases/$(database)/documents/items/$(request.resource.data.itemId)
+        ).data.available == true
+        && get(
+          /databases/$(database)/documents/items/$(request.resource.data.itemId)
+        ).data.ownerUid == request.resource.data.ownerUid;
+
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'acceptedAt', 'rejectedAt'])
+        && (
+          (
+            request.resource.data.status == 'accepted'
+            && getAfter(
+              /databases/$(database)/documents/items/$(resource.data.itemId)
+            ).data.available == false
+            && getAfter(
+              /databases/$(database)/documents/items/$(resource.data.itemId)
+            ).data.borrowedByUid == resource.data.borrowerUid
+          )
+          ||
+          request.resource.data.status == 'rejected'
+        );
+
+      allow delete: if false;
+    }
+  }
+}
